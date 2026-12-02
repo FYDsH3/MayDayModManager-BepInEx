@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         hasEmbeddedFonts = GameFontLoader.HasEmbeddedFonts();
+        var currentVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.2.1";
+        VersionDetail.Text = $"管理器 {currentVersion} · GitHub 源格式 owner/repo";
         ModsNav.Checked += (_, _) => SetView(ModsView);
         DownloadsNav.Checked += (_, _) => SetView(DownloadsView);
         SettingsNav.Checked += (_, _) => SetView(SettingsView);
@@ -309,20 +311,38 @@ public partial class MainWindow : Window
     private async Task UpdateVersions()
     {
         var repo = UpdateRepo.Text.Trim();
-        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.2.0";
+        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.2.1";
         var summary = new List<string>();
+        Exception? managerError = null;
         if (repo.Length != 0)
         {
-            var remote = await NexusClient.LatestRelease(repo);
+            repo = NexusClient.NormalizeGitHubRepo(repo);
+            UpdateRepo.Text = repo;
             preferences.GitHubRepository = repo;
             preferences.Save();
-            if (NexusClient.IsNewer(remote.Version, version))
+            try
             {
-                var notes = remote.Notes.Length > 330 ? remote.Notes[..330] + "…" : remote.Notes;
-                if (Confirm("管理器更新", $"发现版本 {remote.Version}\n{notes}", "打开发布页", false).Accepted) Open(remote.Page.AbsoluteUri);
-                summary.Add($"管理器可更新至 {remote.Version}");
+                var remote = await NexusClient.LatestRelease(repo);
+                if (remote is null)
+                {
+                    summary.Add("GitHub 仓库暂无已发布的 Release");
+                }
+                else if (NexusClient.IsNewer(remote.Version, version))
+                {
+                    var notes = remote.Notes.Length > 330 ? remote.Notes[..330] + "…" : remote.Notes;
+                    var message = string.IsNullOrWhiteSpace(notes)
+                        ? $"发现新版本 {remote.Version}"
+                        : $"发现新版本 {remote.Version}\n\n{notes}";
+                    if (Confirm("管理器更新", message, "打开发布页", false).Accepted) Open(remote.Page.AbsoluteUri);
+                    summary.Add($"管理器可更新至 {remote.Version}");
+                }
+                else summary.Add($"管理器 {version} 已是当前版本");
             }
-            else summary.Add($"管理器 {version} 已是当前版本");
+            catch (Exception ex)
+            {
+                managerError = ex;
+                summary.Add("管理器更新检查失败");
+            }
         }
         else summary.Add("未配置管理器的 GitHub 更新源");
 
@@ -334,17 +354,28 @@ public partial class MainWindow : Window
             if (string.IsNullOrEmpty(key)) summary.Add("在线模组更新需要 Nexus API Key");
             else
             {
+                int failed = 0;
                 foreach (var mod in online)
                 {
-                    var files = await NexusClient.Files(mod.Record.Origin.NexusModId!.Value, key);
-                    var update = files.FirstOrDefault(file => file.Id != mod.Record.Origin.NexusFileId && NexusClient.IsNewer(file.Version, mod.Record.Version));
-                    if (update is not null) available[mod.Key] = update;
+                    try
+                    {
+                        var files = await NexusClient.Files(mod.Record.Origin.NexusModId!.Value, key);
+                        var update = files.FirstOrDefault(file => file.Id != mod.Record.Origin.NexusFileId && NexusClient.IsNewer(file.Version, mod.Record.Version));
+                        if (update is not null) available[mod.Key] = update;
+                    }
+                    catch
+                    {
+                        failed++;
+                    }
                 }
-                summary.Add($"在线模组 {available.Count} 个可更新");
+                summary.Add(failed == 0
+                    ? $"在线模组 {available.Count} 个可更新"
+                    : $"在线模组 {available.Count} 个可更新（{failed} 个检查失败）");
             }
         }
         RenderMods();
         VersionDetail.Text = string.Join(" · ", summary);
+        if (managerError is not null) throw managerError;
         StatusText.Text = "更新检查完成。";
     }
 
@@ -358,9 +389,14 @@ public partial class MainWindow : Window
         try { await operation(); }
         catch (Exception ex)
         {
-            StatusText.Text = ex is UnauthorizedAccessException or System.Security.SecurityException
-                ? "当前 Windows 用户没有访问所需目录的权限。请检查游戏目录权限。"
-                : ex is HttpRequestException ? "网络请求失败。请检查连接和服务权限。" : ex.Message;
+            StatusText.Text = ex switch
+            {
+                UnauthorizedAccessException or System.Security.SecurityException => "当前 Windows 用户没有访问所需目录的权限。请检查游戏目录权限。",
+                ServiceException => ex.Message,
+                TaskCanceledException => "网络请求超时，请检查网络连接或代理设置。",
+                HttpRequestException => "网络连接失败，请检查网络连接或代理设置。",
+                _ => ex.Message
+            };
         }
         finally
         {

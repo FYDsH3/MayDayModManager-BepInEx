@@ -6,8 +6,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace MaydayModManager;
+
+internal sealed class ServiceException(string message) : Exception(message);
 
 internal sealed record RemoteMod(int ModId, string Name, string Author, string Version, string Summary, string UpdatedAt, string? ThumbnailUrl);
 internal sealed record RemoteFile(int Id, string Name, string FileName, string Version, long Uploaded);
@@ -121,15 +124,128 @@ internal static class NexusClient
         return await Request(request);
     }
 
-    public static async Task<ReleaseInfo> LatestRelease(string repo)
+    public static string NormalizeGitHubRepo(string input)
     {
-        if (!Regex.IsMatch(repo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") || repo.Split('/').Any(part => part is "." or ".."))
+        var text = input.Trim();
+        if (Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
+            uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var segments = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length >= 2)
+                text = $"{segments[0]}/{(segments[1].EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? segments[1][..^4] : segments[1])}";
+        }
+        else if (text.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+        {
+            text = text[..^4];
+        }
+
+        text = text.Trim('/');
+        if (!Regex.IsMatch(text, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") || text.Split('/').Any(part => part is "." or ".."))
             throw new FormatException("GitHub 仓库应使用 owner/repo 格式。");
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repo}/releases/latest");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var json = await Request(request);
-        var item = json.RootElement;
-        return new ReleaseInfo(Value(item, "tag_name"), Value(item, "body"), new Uri($"https://github.com/{repo}/releases/latest"));
+        return text;
+    }
+
+    public static async Task<ReleaseInfo?> LatestRelease(string repo)
+    {
+        repo = NormalizeGitHubRepo(repo);
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repo}/releases/latest");
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            request.Headers.UserAgent.ParseAdd("MaydayModManager/0.2.1");
+            using var response = await api.SendAsync(request);
+            if (response.IsSuccessStatusCode)
+            {
+                using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+                var item = json.RootElement;
+                var tag = Value(item, "tag_name");
+                if (tag.Length == 0) return null;
+                var htmlUrl = Value(item, "html_url");
+                var page = Uri.TryCreate(htmlUrl, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps
+                    ? parsed : new Uri($"https://github.com/{repo}/releases/latest");
+                return new ReleaseInfo(tag, Value(item, "body"), page);
+            }
+
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests or HttpStatusCode.NotFound ||
+                (int)response.StatusCode >= 500)
+            {
+                return await LatestReleaseFromWeb(repo);
+            }
+
+            response.EnsureSuccessStatusCode();
+            return null;
+        }
+        catch (HttpRequestException)
+        {
+            return await LatestReleaseFromWeb(repo);
+        }
+    }
+
+    private static async Task<ReleaseInfo?> LatestReleaseFromWeb(string repo)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://github.com/{repo}/releases/latest");
+        request.Headers.UserAgent.ParseAdd("MaydayModManager/0.2.1");
+        request.Headers.Accept.ParseAdd("text/html,application/xhtml+xml");
+        using var response = await api.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new ServiceException($"未找到 GitHub 仓库 {repo}，请确认仓库存在且已公开。");
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+            throw new ServiceException("GitHub 访问暂时受限（403/429），请稍后重试。");
+
+        if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
+        {
+            var redirect = location.IsAbsoluteUri ? location : new Uri(new Uri("https://github.com"), location);
+            const string marker = "/releases/tag/";
+            var idx = redirect.AbsolutePath.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return null;
+
+            var tag = Uri.UnescapeDataString(redirect.AbsolutePath[(idx + marker.Length)..].Trim('/'));
+            if (tag.Length == 0) return null;
+            var notes = await TryFetchAtomNotes(repo, tag);
+            return new ReleaseInfo(tag, notes, redirect);
+        }
+
+        response.EnsureSuccessStatusCode();
+        return null;
+    }
+
+    private static async Task<string> TryFetchAtomNotes(string repo, string tag)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://github.com/{repo}/releases.atom");
+            request.Headers.UserAgent.ParseAdd("MaydayModManager/0.2.1");
+            request.Headers.Accept.ParseAdd("application/atom+xml,application/xml,text/xml");
+            using var response = await downloads.SendAsync(request);
+            if (!response.IsSuccessStatusCode) return "";
+
+            var xml = await response.Content.ReadAsStringAsync();
+            var doc = XDocument.Parse(xml);
+            XNamespace atom = "http://www.w3.org/2005/Atom";
+            var expectedSuffix = $"/releases/tag/{tag}";
+            foreach (var entry in doc.Descendants(atom + "entry"))
+            {
+                var href = entry.Elements(atom + "link")
+                    .Select(el => el.Attribute("href")?.Value)
+                    .FirstOrDefault(v => !string.IsNullOrEmpty(v));
+                if (href is null || !Uri.TryCreate(href, UriKind.Absolute, out var linkUri)) continue;
+                var unescapedPath = Uri.UnescapeDataString(linkUri.AbsolutePath);
+                if (!unescapedPath.EndsWith(expectedSuffix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                var rawHtml = entry.Element(atom + "content")?.Value ?? "";
+                if (rawHtml.Length == 0) return "";
+                var withBreaks = Regex.Replace(rawHtml, @"<\s*(br|/p|/li|/h[1-6])\b[^>]*>", "\n", RegexOptions.IgnoreCase);
+                var stripped = Regex.Replace(withBreaks, @"<[^>]+>", "");
+                var decoded = WebUtility.HtmlDecode(stripped).Replace("\r\n", "\n").Trim();
+                return Regex.Replace(decoded, @"\n{3,}", "\n\n");
+            }
+        }
+        catch
+        {
+            // Ignore Atom feed errors; version check already succeeded via redirect.
+        }
+        return "";
     }
 
     public static bool IsNewer(string candidate, string installed)
@@ -157,11 +273,14 @@ internal static class NexusClient
 
     private static async Task<JsonDocument> Request(HttpRequestMessage request)
     {
-        request.Headers.UserAgent.ParseAdd("MaydayModManager/0.1.0");
+        request.Headers.UserAgent.ParseAdd("MaydayModManager/0.2.1");
         using var response = await api.SendAsync(request);
-        if (response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.Forbidden)
-            throw new HttpRequestException("服务拒绝了请求。请检查账号权限或稍后重试。");
-        if (response.StatusCode == HttpStatusCode.Unauthorized) throw new HttpRequestException("API Key 无效或已失效。");
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new ServiceException("Nexus API Key 无效或已失效。");
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new ServiceException("未找到请求的在线资源（404）。");
+        if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden)
+            throw new ServiceException("在线服务拒绝了请求或触发限流（403/429），请检查账号权限或稍后重试。");
         response.EnsureSuccessStatusCode();
         return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
     }

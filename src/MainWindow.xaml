@@ -118,7 +118,7 @@
                             <Button DockPanel.Dock="Right" Content="检查更新" Click="CheckUpdates" Margin="10,0,0,0" />
                             <TextBox x:Name="UpdateRepo" AutomationProperties.Name="管理器 GitHub 仓库 owner/repo" ToolTip="管理器 GitHub 仓库，格式 owner/repo" />
                         </DockPanel>
-                        <TextBlock x:Name="VersionDetail" Text="管理器 0.2.0 · GitHub 源格式 owner/repo" Foreground="{StaticResource Soft}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="VersionDetail" Text="管理器 0.2.1 · GitHub 源格式 owner/repo" Foreground="{StaticResource Soft}" TextWrapping="Wrap" />
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
