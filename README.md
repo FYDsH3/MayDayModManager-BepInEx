@@ -4,7 +4,11 @@ Mayday Airways 的 Windows 模组管理器。提供本地模组管理、Nexus Mo
 
 ## 构建
 
-在 Windows 安装 .NET 8 SDK 和 Desktop Runtime，然后执行：
+在 Windows 安装 .NET 8 SDK 和 Desktop Runtime：
+
+winget install -e --id Microsoft.DotNet.DesktopRuntime.8
+
+然后执行构建：
 
     .\scripts\build-exe.ps1 -Preview
 
