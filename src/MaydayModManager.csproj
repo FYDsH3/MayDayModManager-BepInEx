@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <Version>0.2.0</Version>
+    <AssemblyTitle>Mayday Mod Manager</AssemblyTitle>
+    <LoaderResources Condition="'$(LoaderResources)' == ''">$(MSBuildProjectDirectory)/../embedded</LoaderResources>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(LoaderResources)/loader_manifest.json') and Exists('$(LoaderResources)/loader_bundle.zip')">
+    <EmbeddedResource Include="$(LoaderResources)/loader_manifest.json" LogicalName="loader_manifest.json" />
+    <EmbeddedResource Include="$(LoaderResources)/loader_bundle.zip" LogicalName="loader_bundle.zip" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="../assets/fonts/Nunito-Bold.ttf" Link="Fonts/Nunito-Bold.ttf"
+              Condition="Exists('../assets/fonts/Nunito-Bold.ttf')" />
+    <Resource Include="../assets/fonts/NotoSansSC-Bold.ttf" Link="Fonts/NotoSansSC-Bold.ttf"
+              Condition="Exists('../assets/fonts/NotoSansSC-Bold.ttf')" />
+    <Resource Include="../assets/fonts/OFL-LICENSES.txt" Link="Fonts/OFL-LICENSES.txt"
+              Condition="Exists('../assets/fonts/OFL-LICENSES.txt')" />
+  </ItemGroup>
+
+</Project>
