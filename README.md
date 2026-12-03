@@ -1,6 +1,6 @@
 # MayDayModManager+BepInEx
 
-Mayday Airways 的 Windows 模组管理器。提供本地模组管理、Nexus Mods 搜索，以及 BepInEx 自动部署和修复。
+Mayday Airways 的 Windows 模组管理器。提供本地模组管理、FYDSH.TOP（`MayDay Airways` 模组分组）与 Nexus Mods 在线模组搜索下载，以及 BepInEx 自动部署和修复。
 
 ## 构建
 
@@ -24,4 +24,4 @@ Mayday Airways 的 Windows 模组管理器。提供本地模组管理、Nexus Mo
 
 ## 更新
 
-管理器默认检查 [GitHub Releases](https://github.com/FYDsH3/MayDayModManager-BepInEx/releases)。
+管理器版本更新固定通过 [GitHub Releases](https://github.com/FYDsH3/MayDayModManager-BepInEx/releases) 检查与发布（不再使用 Nexus Mods 作为管理器自身更新源）。在「设置 → 版本与更新」点击「检查更新」可同时检查管理器新版本，以及已安装的 [FYDSH.TOP 模组分享站](https://ai.fydsh.top/mods/) 和 Nexus Mods 在线模组更新（本地手动导入的模组不检查更新）。

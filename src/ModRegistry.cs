@@ -7,7 +7,14 @@ using System.Text.Json;
 
 namespace MaydayModManager;
 
-internal sealed record ModOrigin(string Source, int? NexusModId = null, int? NexusFileId = null, string? Repository = null)
+internal sealed record ModOrigin(
+    string Source,
+    int? NexusModId = null,
+    int? NexusFileId = null,
+    string? Repository = null,
+    string? FydshId = null,
+    string? FydshDownload = null,
+    string? FydshDate = null)
 {
     public static ModOrigin Local { get; } = new("local");
 }
@@ -57,7 +64,7 @@ internal sealed class ModRegistry(GameInstallation game)
 
     public InstalledMod? FindConflict(string key) => Scan().SingleOrDefault(mod => mod.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
 
-    public void Install(PreparedMod package, ModOrigin origin, string? version, InstalledMod? replace)
+    public void Install(PreparedMod package, ModOrigin origin, string? version, InstalledMod? replace, string? displayName = null)
     {
         GameInstallation.RequireStopped();
         var key = replace?.Key ?? package.Key;
@@ -91,7 +98,9 @@ internal sealed class ModRegistry(GameInstallation game)
 
             var info = package.Metadata;
             var configs = (replace?.Record.Configs ?? []).Concat(writtenConfigs).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            records[key] = info with { Origin = origin, Version = version ?? info.Version, Configs = configs, InstallId = installId };
+            var resolvedName = !string.IsNullOrWhiteSpace(displayName) ? displayName.Trim() : info.Name;
+            var resolvedVersion = !string.IsNullOrWhiteSpace(version) ? version.Trim() : info.Version;
+            records[key] = info with { Name = resolvedName, Origin = origin, Version = resolvedVersion, Configs = configs, InstallId = installId };
             Save();
         }
         catch
@@ -195,9 +204,32 @@ internal sealed class ModRegistry(GameInstallation game)
                     return new ModRecord(name ?? fallback, version ?? "", ModOrigin.Local, []);
                 }
             }
+            if (TryReadPackageManifest(dll) is var (manifestName, manifestVersion))
+                return new ModRecord(manifestName ?? fallback, manifestVersion ?? metadata.GetAssemblyDefinition().Version.ToString(), ModOrigin.Local, []);
             return new ModRecord(fallback, metadata.GetAssemblyDefinition().Version.ToString(), ModOrigin.Local, []);
         }
         catch (BadImageFormatException) { return new ModRecord(fallback, FileVersionInfo.GetVersionInfo(dll).FileVersion ?? "", ModOrigin.Local, []); }
+    }
+
+    private static (string? Name, string? Version)? TryReadPackageManifest(string dll)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(dll);
+            if (dir is null) return null;
+            var manifestPath = Path.Combine(dir, "manifest.json");
+            if (!File.Exists(manifestPath) || new FileInfo(manifestPath).Length > 65536) return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            var name = doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+            var version = doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(version)) return null;
+            return (string.IsNullOrWhiteSpace(name) ? null : name.Trim(), string.IsNullOrWhiteSpace(version) ? null : version.Trim());
+        }
+        catch
+        {
+            return null;
+        }
     }
 }
 

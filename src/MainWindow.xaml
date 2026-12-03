@@ -75,8 +75,10 @@
                     <StackPanel DockPanel.Dock="Top">
                         <DockPanel Margin="0,2,0,12">
                             <Button DockPanel.Dock="Right" Content="打开 Nexus Mods" Click="OpenNexus" Margin="9,0,0,0" />
+                            <Button DockPanel.Dock="Right" Content="打开分享站" Click="OpenFydsh" Margin="9,0,0,0" />
                             <Button DockPanel.Dock="Right" Content="搜索" Style="{StaticResource Primary}" Click="SearchNexus" Margin="9,0,0,0" />
-                            <TextBox x:Name="NexusSearch" AutomationProperties.Name="在 Nexus Mods 搜索" KeyDown="SearchKeyDown" />
+                            <TextBox x:Name="NexusSearch" AutomationProperties.Name="搜索在线模组"
+                                     ToolTip="搜索 FYDSH.TOP（MayDay Airways 分组）与 Nexus Mods 模组" KeyDown="SearchKeyDown" />
                         </DockPanel>
                     </StackPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -115,10 +117,10 @@
                         <TextBlock Text="版本与更新" Style="{StaticResource Section}" />
                         <Separator Background="{StaticResource Divider}" />
                         <DockPanel Margin="0,10,0,8">
+                            <Button DockPanel.Dock="Right" Content="GitHub 发布页" Click="OpenManagerGitHub" Margin="10,0,0,0" />
                             <Button DockPanel.Dock="Right" Content="检查更新" Click="CheckUpdates" Margin="10,0,0,0" />
-                            <TextBox x:Name="UpdateRepo" AutomationProperties.Name="管理器 GitHub 仓库 owner/repo" ToolTip="管理器 GitHub 仓库，格式 owner/repo" />
+                            <TextBlock x:Name="VersionDetail" VerticalAlignment="Center" Foreground="{StaticResource Soft}" TextWrapping="Wrap" />
                         </DockPanel>
-                        <TextBlock x:Name="VersionDetail" Text="管理器 0.2.1 · GitHub 源格式 owner/repo" Foreground="{StaticResource Soft}" TextWrapping="Wrap" />
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
